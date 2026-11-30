@@ -26,10 +26,12 @@ import java.io.RandomAccessFile;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -62,6 +64,10 @@ public class MainActivity extends Activity {
     // Key: channel/keyword/startMs/endMs. One row per event signature; the
     // score is refreshed in place instead of appending every decode frame.
     private final Map<String, LiveEvent> liveEvents = new LinkedHashMap<>();
+    // Signatures the user cleared while the engine still reports them. They
+    // stay hidden until the hit leaves the current beam; a new hit for the
+    // same keyword has new start/end frames and is shown normally.
+    private final Set<String> suppressedEventSignatures = new HashSet<>();
     private long lastEventDrainMs = 0;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -82,6 +88,8 @@ public class MainActivity extends Activity {
     private Button startButton;
     private Button stopButton;
     private Button debugButton;
+    private Button clearEventsButton;
+    private Button clearLogsButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,6 +105,8 @@ public class MainActivity extends Activity {
         startButton = findViewById(R.id.startButton);
         stopButton = findViewById(R.id.stopButton);
         debugButton = findViewById(R.id.debugButton);
+        clearEventsButton = findViewById(R.id.clearEventsButton);
+        clearLogsButton = findViewById(R.id.clearLogsButton);
         stopButton.setEnabled(false);
         saveAudioCheck.setChecked(true);
         setupGainSpinner();
@@ -106,12 +116,11 @@ public class MainActivity extends Activity {
             engine = new KwsEngine(this, "kws.onnx", "config.json", 0);
             List<String> channelNames = new ArrayList<>();
             for (int c = 0; c < engine.channels(); ++c) {
-                channelNames.add("channel " + c);
+                channelNames.add("CH " + c);
             }
             ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                    android.R.layout.simple_spinner_item, channelNames);
-            adapter.setDropDownViewResource(
-                    android.R.layout.simple_spinner_dropdown_item);
+                    R.layout.spinner_item, channelNames);
+            adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
             channelSpinner.setAdapter(adapter);
             setStatus("Ready, " + engine.channels() + " channel(s)");
         } catch (Exception e) {
@@ -147,6 +156,20 @@ public class MainActivity extends Activity {
                 dumpFrameDebug();
             }
         });
+
+        clearEventsButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                clearEvents();
+            }
+        });
+
+        clearLogsButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                clearLogs();
+            }
+        });
     }
 
     @Override
@@ -167,6 +190,7 @@ public class MainActivity extends Activity {
         }
         synchronized (liveEvents) {
             liveEvents.clear();
+            suppressedEventSignatures.clear();
         }
         lastEventDrainMs = 0;
         renderEvents();
@@ -349,10 +373,15 @@ public class MainActivity extends Activity {
     }
 
     private void drainEvents(final boolean finalFlush) throws JSONException {
-        for (DetectionEvent event : engine.currentEvents()) {
-            String signature = event.channel + "/" + event.keyword + "/"
-                    + event.startMs + "/" + event.endMs;
-            synchronized (liveEvents) {
+        List<DetectionEvent> events = engine.currentEvents();
+        synchronized (liveEvents) {
+            Set<String> currentSignatures = new HashSet<>();
+            for (DetectionEvent event : events) {
+                String signature = eventSignature(event);
+                currentSignatures.add(signature);
+                if (suppressedEventSignatures.contains(signature)) {
+                    continue;
+                }
                 LiveEvent previous = liveEvents.get(signature);
                 if (previous == null) {
                     liveEvents.put(signature, new LiveEvent(event, finalFlush));
@@ -364,15 +393,35 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-        }
-        if (finalFlush) {
-            synchronized (liveEvents) {
+            // Drop suppression once the engine no longer reports the hit, so
+            // the set stays bounded to hits cleared in the current beam.
+            suppressedEventSignatures.retainAll(currentSignatures);
+            if (finalFlush) {
                 for (LiveEvent item : liveEvents.values()) {
                     item.finalEvent = true;
                 }
             }
         }
         renderEvents();
+    }
+
+    private void clearEvents() {
+        synchronized (liveEvents) {
+            // Keep suppressing hits that are still in the engine; otherwise the
+            // next drain would put them straight back.
+            suppressedEventSignatures.addAll(liveEvents.keySet());
+            liveEvents.clear();
+        }
+        renderEvents();
+    }
+
+    private void clearLogs() {
+        logView.setText("");
+    }
+
+    private static String eventSignature(DetectionEvent event) {
+        return event.channel + "/" + event.keyword + "/"
+                + event.startMs + "/" + event.endMs;
     }
 
     private void renderEvents() {
@@ -509,11 +558,11 @@ public class MainActivity extends Activity {
     private void setupGainSpinner() {
         List<String> labels = new ArrayList<>();
         for (float gain : GAIN_OPTIONS) {
-            labels.add(formatGain(gain) + "x");
+            labels.add("Gain " + formatGain(gain) + "x");
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                R.layout.spinner_item, labels);
+        adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
         gainSpinner.setAdapter(adapter);
         gainSpinner.setSelection(DEFAULT_GAIN_INDEX);
         gainSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
