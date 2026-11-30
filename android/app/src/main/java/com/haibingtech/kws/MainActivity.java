@@ -1,6 +1,7 @@
 package com.haibingtech.kws;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.media.AudioFormat;
@@ -257,6 +258,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private void recordLoop(int channel) {
         try {
             int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
