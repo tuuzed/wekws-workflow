@@ -12,14 +12,22 @@ import android.os.Looper;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import org.json.JSONException;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -36,6 +44,8 @@ public class MainActivity extends Activity {
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK_SAMPLES = 1600; // 100 ms
     private static final long EVENT_DRAIN_INTERVAL_MS = 100;
+    private static final float[] GAIN_OPTIONS = {1.0f, 2.0f, 4.0f, 8.0f, 12.0f, 16.0f};
+    private static final int DEFAULT_GAIN_INDEX = 2; // 4x
 
     private static final class LiveEvent {
         DetectionEvent event;
@@ -58,10 +68,16 @@ public class MainActivity extends Activity {
     private AudioRecord recorder;
     private Thread recordThread;
     private Thread decodeThread;
+    private FileOutputStream audioOutput;
+    private File currentAudioFile;
+    private long recordedSamples;
+    private volatile float softwareGain = GAIN_OPTIONS[DEFAULT_GAIN_INDEX];
     private TextView statusView;
     private TextView eventView;
     private TextView logView;
     private Spinner channelSpinner;
+    private Spinner gainSpinner;
+    private CheckBox saveAudioCheck;
     private Button startButton;
     private Button stopButton;
     private Button debugButton;
@@ -75,10 +91,14 @@ public class MainActivity extends Activity {
         eventView = findViewById(R.id.eventView);
         logView = findViewById(R.id.logView);
         channelSpinner = findViewById(R.id.channelSpinner);
+        gainSpinner = findViewById(R.id.gainSpinner);
+        saveAudioCheck = findViewById(R.id.saveAudioCheck);
         startButton = findViewById(R.id.startButton);
         stopButton = findViewById(R.id.stopButton);
         debugButton = findViewById(R.id.debugButton);
         stopButton.setEnabled(false);
+        saveAudioCheck.setChecked(true);
+        setupGainSpinner();
 
         try {
             // channels <= 0 means "read runtime.default_channels from config.json".
@@ -154,6 +174,16 @@ public class MainActivity extends Activity {
         }
 
         final int channel = channelSpinner.getSelectedItemPosition();
+        appendLog("software gain: " + formatGain(softwareGain) + "x");
+        if (saveAudioCheck.isChecked()) {
+            try {
+                openAudioFile(channel);
+                appendLog("audio file: " + currentAudioFile.getAbsolutePath());
+            } catch (IOException e) {
+                appendLog("audio file error: " + e.getMessage());
+                closeAudioFile(true);
+            }
+        }
         recordThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -175,30 +205,56 @@ public class MainActivity extends Activity {
     }
 
     private void stopRecording() {
-        running.set(false);
+        if (!running.getAndSet(false) && recordThread == null && decodeThread == null) {
+            return;
+        }
+        stopRecorder();
         joinThread(recordThread);
         joinThread(decodeThread);
         recordThread = null;
         decodeThread = null;
 
         if (engine != null) {
-            for (int c = 0; c < engine.channels(); ++c) {
-                engine.finish(c);
-            }
             try {
-                // Finish() first so the final beam is flushed; then mark every
-                // row final before ResetChannel() clears native event state.
+                for (int c = 0; c < engine.channels(); ++c) {
+                    engine.finish(c);
+                }
+                // Flush queued frames after Finish() so the tail audio is decoded
+                // before we snapshot final events, matching WebUI/host CLI behavior.
+                while (engine.decodeOnce()) {
+                }
                 drainEvents(true);
-            } catch (JSONException e) {
-                appendLog("drain error: " + e.getMessage());
+            } catch (Exception e) {
+                appendLog("final flush error: " + e.getMessage());
             }
             for (int c = 0; c < engine.channels(); ++c) {
                 engine.resetChannel(c);
             }
         }
+        File savedAudio = closeAudioFile(false);
         startButton.setEnabled(true);
         stopButton.setEnabled(false);
-        setStatus("Stopped");
+        if (savedAudio != null) {
+            setStatus("Stopped, audio saved: " + savedAudio.getName());
+            appendLog("audio saved: " + savedAudio.getAbsolutePath()
+                    + " (" + recordedSamples + " samples)");
+        } else {
+            setStatus("Stopped");
+        }
+    }
+
+    private void stopRecorder() {
+        AudioRecord current = recorder;
+        if (current == null) {
+            return;
+        }
+        try {
+            if (current.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                current.stop();
+            }
+        } catch (IllegalStateException ignored) {
+            // Recording may not have started yet or may already be stopped.
+        }
     }
 
     private void recordLoop(int channel) {
@@ -210,6 +266,8 @@ public class MainActivity extends Activity {
                 throw new IllegalStateException("AudioRecord.getMinBufferSize failed");
             }
             int bufferSize = Math.max(minBuffer, CHUNK_SAMPLES * 2 * 2);
+            // MIC keeps raw capture behavior; VOICE_RECOGNITION can over-suppress
+            // playback/loudspeaker audio on some devices.
             recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, bufferSize);
@@ -217,24 +275,44 @@ public class MainActivity extends Activity {
                 throw new IllegalStateException("AudioRecord init failed");
             }
             recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("AudioRecord failed to start recording");
+            }
             short[] pcm = new short[CHUNK_SAMPLES];
+            short[] gainPcm = new short[CHUNK_SAMPLES];
+            long levelLogFrames = 0;
             while (running.get()) {
                 int n = recorder.read(pcm, 0, pcm.length);
                 if (n > 0) {
-                    engine.feed(channel, pcm, 0, n);
+                    float gain = softwareGain;
+                    applySoftwareGain(pcm, gainPcm, n, gain);
+                    writeAudio(gainPcm, n);
+                    if (levelLogFrames % 10 == 0) {
+                        appendLog("audio level gain=" + formatGain(gain)
+                                + "x raw=" + formatLevel(pcm, n)
+                                + " gained=" + formatLevel(gainPcm, n));
+                    }
+                    ++levelLogFrames;
+                    engine.feed(channel, gainPcm, 0, n);
+                } else if (n < 0) {
+                    appendLog("record read error: " + n);
+                    break;
                 }
             }
         } catch (Exception e) {
             appendLog("record error: " + e.getMessage());
         } finally {
-            if (recorder != null) {
+            AudioRecord current = recorder;
+            recorder = null;
+            if (current != null) {
                 try {
-                    recorder.stop();
+                    if (current.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                        current.stop();
+                    }
                 } catch (IllegalStateException ignored) {
-                    // Recording may not have started yet.
+                    // Recording may not have started yet or may already be stopped.
                 }
-                recorder.release();
-                recorder = null;
+                current.release();
             }
         }
     }
@@ -329,6 +407,165 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             appendLog("debug error: " + e.getMessage());
         }
+    }
+
+    private void openAudioFile(int channel) throws IOException {
+        File dir = new File(getExternalFilesDir(null), "recordings");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IOException("cannot create recordings dir: " + dir);
+        }
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
+                .format(new Date());
+        currentAudioFile = new File(dir, "kws_ch" + channel + "_" + stamp + ".wav");
+        audioOutput = new FileOutputStream(currentAudioFile);
+        audioOutput.write(new byte[44]); // PCM WAV header placeholder
+        recordedSamples = 0;
+    }
+
+    private void writeAudio(short[] pcm, int length) {
+        FileOutputStream output = audioOutput;
+        if (output == null || length <= 0) {
+            return;
+        }
+        byte[] bytes = new byte[length * 2];
+        for (int i = 0; i < length; ++i) {
+            short sample = pcm[i];
+            bytes[i * 2] = (byte) (sample & 0xff);
+            bytes[i * 2 + 1] = (byte) ((sample >> 8) & 0xff);
+        }
+        try {
+            output.write(bytes);
+            recordedSamples += length;
+        } catch (IOException e) {
+            appendLog("audio write error: " + e.getMessage());
+            closeAudioFile(true);
+        }
+    }
+
+    private File closeAudioFile(boolean discard) {
+        FileOutputStream output = audioOutput;
+        File file = currentAudioFile;
+        audioOutput = null;
+        currentAudioFile = null;
+        if (output == null) {
+            return null;
+        }
+        try {
+            output.flush();
+            output.close();
+            if (!discard && file != null && recordedSamples > 0) {
+                writeWavHeader(file, recordedSamples, SAMPLE_RATE, (short) 1, (short) 16);
+                return file;
+            }
+        } catch (IOException e) {
+            appendLog("audio close error: " + e.getMessage());
+        }
+        if (file != null && file.exists() && !file.delete()) {
+            appendLog("audio delete failed: " + file.getAbsolutePath());
+        }
+        recordedSamples = 0;
+        return null;
+    }
+
+    private static void writeWavHeader(File file, long totalSamples, int sampleRate,
+                                       short channels, short bitsPerSample)
+            throws IOException {
+        int byteRate = sampleRate * channels * bitsPerSample / 8;
+        short blockAlign = (short) (channels * bitsPerSample / 8);
+        long dataSize = totalSamples * blockAlign;
+        long riffSize = 36 + dataSize;
+        try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+            raf.seek(0);
+            raf.writeBytes("RIFF");
+            writeLeInt(raf, (int) riffSize);
+            raf.writeBytes("WAVE");
+            raf.writeBytes("fmt ");
+            writeLeInt(raf, 16);
+            writeLeShort(raf, (short) 1); // PCM
+            writeLeShort(raf, channels);
+            writeLeInt(raf, sampleRate);
+            writeLeInt(raf, byteRate);
+            writeLeShort(raf, blockAlign);
+            writeLeShort(raf, bitsPerSample);
+            raf.writeBytes("data");
+            writeLeInt(raf, (int) dataSize);
+        }
+    }
+
+    private static void writeLeInt(RandomAccessFile raf, int value) throws IOException {
+        raf.write(value & 0xff);
+        raf.write((value >> 8) & 0xff);
+        raf.write((value >> 16) & 0xff);
+        raf.write((value >> 24) & 0xff);
+    }
+
+    private static void writeLeShort(RandomAccessFile raf, short value) throws IOException {
+        raf.write(value & 0xff);
+        raf.write((value >> 8) & 0xff);
+    }
+
+    private void setupGainSpinner() {
+        List<String> labels = new ArrayList<>();
+        for (float gain : GAIN_OPTIONS) {
+            labels.add(formatGain(gain) + "x");
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        gainSpinner.setAdapter(adapter);
+        gainSpinner.setSelection(DEFAULT_GAIN_INDEX);
+        gainSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                softwareGain = GAIN_OPTIONS[Math.max(0,
+                        Math.min(position, GAIN_OPTIONS.length - 1))];
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                softwareGain = GAIN_OPTIONS[DEFAULT_GAIN_INDEX];
+            }
+        });
+    }
+
+    private static void applySoftwareGain(short[] src, short[] dst, int length, float gain) {
+        if (gain <= 1.0001f) {
+            System.arraycopy(src, 0, dst, 0, length);
+            return;
+        }
+        for (int i = 0; i < length; ++i) {
+            int amplified = Math.round(src[i] * gain);
+            if (amplified > Short.MAX_VALUE) {
+                amplified = Short.MAX_VALUE;
+            } else if (amplified < Short.MIN_VALUE) {
+                amplified = Short.MIN_VALUE;
+            }
+            dst[i] = (short) amplified;
+        }
+    }
+
+    private static String formatGain(float gain) {
+        if (Math.abs(gain - Math.round(gain)) < 0.001f) {
+            return String.valueOf(Math.round(gain));
+        }
+        return String.format(Locale.US, "%.1f", gain);
+    }
+
+    private static String formatLevel(short[] pcm, int length) {
+        long sumSquares = 0;
+        int peak = 0;
+        for (int i = 0; i < length; ++i) {
+            int sample = pcm[i];
+            int abs = sample < 0 ? -sample : sample;
+            if (abs > peak) {
+                peak = abs;
+            }
+            sumSquares += (long) sample * (long) sample;
+        }
+        double rms = length > 0 ? Math.sqrt(sumSquares / (double) length) / 32768.0 : 0.0;
+        double peakNorm = peak / 32768.0;
+        return String.format(Locale.US, "rms=%.4f peak=%.4f", rms, peakNorm);
     }
 
     private static void joinThread(Thread thread) {
