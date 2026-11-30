@@ -4,8 +4,8 @@
 
 Four paths, one table:
 1. Python ONNX posterior + upstream ctc_prefix_beam_search (baseline anchor)
-2. Native posterior decoder (ctc_decoder_cli)
-3. Native streaming engine (kws_host_cli)
+2. Native posterior decoder (ctc-decoder-cli)
+3. Native streaming engine (kws-detect-cli)
 4. WebUI streaming session (same onnx_kws_core runtime used by infer_webui.py)
 
 Run from repository root after ``source scripts/common/env.sh``.
@@ -18,8 +18,8 @@ from pathlib import Path
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WAVS = (
-    "android/tests/data/ch0.wav",
-    "android/tests/data/ch_nihao.wav",
+    "deploy/linux/tests/data/ch0.wav",
+    "deploy/linux/tests/data/ch_nihao.wav",
 )
 DEFAULT_OUTPUT = "docs/evaluation/streaming_alignment_report.md"
 

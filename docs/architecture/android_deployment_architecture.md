@@ -3,7 +3,7 @@
 工程目录：
 
 ```text
-/workspace/wekws-workflow/android
+/workspace/wekws-workflow/deploy/android
 ```
 
 包名 / applicationId / namespace：
@@ -49,15 +49,14 @@ Android App / Java
           │ JNI
           ▼
 Native libkws.so
-  ├── jni_bridge.cc            JNI handle 管理、事件 JSON
-  └── engine/
-      ├── KwsEngine            多路引擎、batch ORT Run
-      ├── RuntimeConfig        config.json 解析
-      ├── FeaturePipeline      每路流式 fbank + 帧队列
-      ├── Fbank / Fft           Kaldi 风格 40维 fbank
-      ├── CtcBeamSearch        每路 CTC prefix beam search
-      ├── json.cc              轻量 JSON 解析
-      └── wav_reader.cc        host 验证用 wav 读取
+  ├── jni/jni_bridge.cc        JNI handle 管理、事件 JSON（deploy/android）
+  └── shared C/C++             deploy/shared，按职责分类：
+      ├── engine/KwsEngine     多路引擎、batch ORT Run
+      ├── runtime/RuntimeConfig config.json 解析
+      ├── frontend/FeaturePipeline 每路流式 fbank + 帧队列
+      ├── frontend/Fbank / Fft  Kaldi 风格 40维 fbank
+      ├── decoder/CtcBeamSearch 每路 CTC prefix beam search
+      └── util/json.cc         轻量 JSON 解析
           │
           ▼
 ONNX Runtime Mobile
@@ -243,7 +242,7 @@ max diff: 约 2.5e-5
 scripts/03_export/export_android_onnx.py
 ```
 
-`android/export/export_ctc_onnx.py` 仅保留为兼容 wrapper，不作为推荐入口。
+`deploy/android/export/export_ctc_onnx.py` 仅保留为兼容 wrapper，不作为推荐入口。
 
 动态轴：
 
@@ -300,7 +299,7 @@ CTC 导出时使用 `model.forward_softmax`，因此 ONNX 输出已经是 poster
 Native decoder 文件：
 
 ```text
-app/src/main/cpp/engine/ctc_beam_search.cc
+deploy/shared/src/kws/decoder/ctc_beam_search.cc
 ```
 
 实现严格移植：
@@ -405,12 +404,13 @@ end_ms   = end_frame * frame_shift_ms
 host CLI 导出：
 
 ```bash
-cd /workspace/wekws-workflow/android
-LD_LIBRARY_PATH=build_host ./build_host/kws_host_cli \
-  app/src/main/assets/kws.onnx \
-  /tmp/kws_config_debug.json \
-  tests/data/ch0.wav 1 \
-  --debug_json /tmp/android_debug.json
+cd /workspace/wekws-workflow/deploy/linux
+LD_LIBRARY_PATH=build ./build/kws-detect-cli \
+  --model ../android/app/src/main/assets/kws.onnx \
+  --config /tmp/kws_config_debug.json \
+  --wav tests/data/ch0.wav \
+  --channels 1 \
+  --debug-json /tmp/android_debug.json
 ```
 
 其中 `/tmp/kws_config_debug.json` 是把 `config.json` 的 `debug.dump_frame_topk` 改为 `true` 的副本。Java 侧通过 `engine.frameDebug(channel, 200)` 读取，`MainActivity` 的 `Debug` 按钮会打印当前 channel 最多 200 帧。按钮输出追加到日志区（先 `frame debug channel=<id> frames=<n>`，再逐帧 `frame=<帧号> ms=<时间> raw=[...] kept=[...]`），只读取 buffer、不改变推理；`resetChannel()` 会清空该 channel 的 `frame_debug`，所以重置后或未开启 `dump_frame_topk` 时点击按钮显示 `frames=0`。
@@ -635,7 +635,7 @@ third_party/onnxruntime/lib/x86_64/libonnxruntime.so
 需要 Android SDK：
 
 ```bash
-cd /workspace/wekws-workflow/android
+cd /workspace/wekws-workflow/deploy/android
 ./gradlew assembleDebug
 ```
 
@@ -654,17 +654,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 构建：
 
 ```bash
-cd /workspace/wekws-workflow/android
-bash tests/build_host.sh
+cd /workspace/wekws-workflow
+bash scripts/05_deploy/build_linux_cli.sh
 ```
 
-对齐验证：
+对齐验证（二进制在 `deploy/linux/build/`，测试 WAV 在 `deploy/linux/tests/data/`）：
 
 ```bash
-bash tests/run_compare.sh tests/data/ch0.wav
-bash tests/run_compare.sh tests/data/ch_nihao.wav
-bash tests/run_compare.sh tests/data/ch1.wav
-bash tests/run_compare.sh tests/data/stereo.wav
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch0.wav
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch_nihao.wav
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch1.wav
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/stereo.wav
 ```
 
 历史 `15.pt` 联调模型结果：

@@ -4,7 +4,7 @@
 
 - Python CLI / WebUI：`infer_core.py`
 - stage 3 评估：`wekws/wekws/bin/score_ctc.py`
-- Android Native：`android/app/src/main/cpp/engine/ctc_beam_search.cc`
+- Android Native：`deploy/shared/src/kws/decoder/ctc_beam_search.cc`
 
 当前 Android 工程中的 score 口径与 Python 严格对齐，Python、ONNX 参考结果和 Native host 结果可以到 6 位小数一致。
 
@@ -94,7 +94,7 @@ wekws/wekws/model/loss.py::ctc_prefix_beam_search
 Android 对应实现：
 
 ```text
-android/app/src/main/cpp/engine/ctc_beam_search.cc
+deploy/shared/src/kws/decoder/ctc_beam_search.cc
 ```
 
 beam search 为每个 prefix 维护两个概率：
@@ -371,7 +371,7 @@ CTC beam search：
 Android Native：
 
 ```text
-/workspace/wekws-workflow/android/app/src/main/cpp/engine/ctc_beam_search.cc
+/workspace/wekws-workflow/deploy/deploy/shared/src/kws/decoder/ctc_beam_search.cc
 ```
 
 关键函数：
@@ -412,7 +412,7 @@ CLI 用法：
 ```bash
 cd /workspace/wekws-workflow
 /root/miniconda/envs/wekws/bin/python infer_cli.py \
-  --wav android/tests/data/ch0.wav \
+  --wav deploy/linux/tests/data/ch0.wav \
   --checkpoint avg_30.pt \
   --detail_file /tmp/detail.jsonl
 ```
@@ -421,7 +421,7 @@ cd /workspace/wekws-workflow
 
 ```bash
 /root/miniconda/envs/wekws/bin/python infer_cli.py \
-  --wav android/tests/data/ch0.wav \
+  --wav deploy/linux/tests/data/ch0.wav \
   --checkpoint avg_30.pt \
   --detail_file /tmp/detail_with_topk.jsonl \
   --dump_frame_topk
@@ -481,12 +481,13 @@ WebUI 中勾选「输出每帧 top-k（调试）」即可；完整 JSON 在日�
 host CLI 导出：
 
 ```bash
-cd /workspace/wekws-workflow/android
-LD_LIBRARY_PATH=build_host ./build_host/kws_host_cli \
-  app/src/main/assets/kws.onnx \
-  app/src/main/assets/config.json \
-  tests/data/ch0.wav 1 \
-  --debug_json /tmp/android_debug.json
+cd /workspace/wekws-workflow/deploy/linux
+LD_LIBRARY_PATH=build ./build/kws-detect-cli \
+  --model ../android/app/src/main/assets/kws.onnx \
+  --config ../android/app/src/main/assets/config.json \
+  --wav tests/data/ch0.wav \
+  --channels 1 \
+  --debug-json /tmp/android_debug.json
 ```
 
 Java 侧：

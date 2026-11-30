@@ -13,7 +13,7 @@ Android 部署资产 SHALL 默认由 `work/exp/hi_xiaowen/ds_tcn_ctc/avg_30.pt` 
 #### Scenario: 默认导出部署资产
 
 - **WHEN** 未指定 checkpoint 时执行 Android 导出
-- **THEN** 导出使用 `avg_30.pt`，并写入 `android/app/src/main/assets/` 中的全部部署资产
+- **THEN** 导出使用 `avg_30.pt`，并写入 `deploy/android/app/src/main/assets/` 中的全部部署资产
 
 #### Scenario: 显式覆盖 checkpoint
 
@@ -90,3 +90,17 @@ Android 导出的 ONNX SHALL 保持动态 batch 维度和 CTC cache 形状，并
 
 - **WHEN** 使用 `avg_30.pt` 导出资产并执行 Python/ONNX/Native score 对齐
 - **THEN** 三方 score 在既定容差内一致，且检测事件与迁移前一致
+
+### Requirement: 部署资产引用使用唯一路径
+
+Android 导出、WebUI ONNX 后端和部署对齐入口 SHALL 使用 `deploy/android/app/src/main/assets/` 作为唯一部署资产路径，根级 `android/app/src/main/assets/` MUST 不再作为事实来源。
+
+#### Scenario: 导出与消费同一组资产
+
+- **WHEN** 执行 Android 导出后启动 WebUI 或部署对齐
+- **THEN** 三者读写同一路径下的 `kws.onnx`、`config.json`、`keywords.txt` 与 `id_to_token.json`
+
+#### Scenario: 旧路径不再被引用
+
+- **WHEN** 检查当前脚本、文档与运行时配置中的部署资产路径
+- **THEN** 除归档 change 外不存在指向根级 `android/app/src/main/assets/` 的有效引用

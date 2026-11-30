@@ -243,7 +243,7 @@ stats.你_好_问_问.txt
 
 ## 8. 重新导出 ONNX 与独立阈值
 
-`scripts/03_export/export_android_onnx.py` 直接生成独立阈值配置，不再需要导出后手工 patch。旧路径 `android/export/export_ctc_onnx.py` 仅保留兼容 wrapper。
+`scripts/03_export/export_android_onnx.py` 直接生成独立阈值配置，不再需要导出后手工 patch。旧路径 `deploy/android/export/export_ctc_onnx.py` 仅保留兼容 wrapper。
 
 正确步骤：
 
@@ -253,7 +253,7 @@ cd /workspace/wekws-workflow
   --keyword_thresholds '嗨小问=0.303,你好问问=0.039'
 ```
 
-生成的 `android/app/src/main/assets/config.json` 中，每个关键词都带自己的阈值：
+生成的 `deploy/android/app/src/main/assets/config.json` 中，每个关键词都带自己的阈值：
 
 ```json
 {
@@ -279,10 +279,10 @@ cd /workspace/wekws-workflow
 导出脚本默认输出：
 
 ```text
-android/app/src/main/assets/kws.onnx
-android/app/src/main/assets/config.json
-android/app/src/main/assets/keywords.txt
-android/app/src/main/assets/id_to_token.json
+deploy/android/app/src/main/assets/kws.onnx
+deploy/android/app/src/main/assets/config.json
+deploy/android/app/src/main/assets/keywords.txt
+deploy/android/app/src/main/assets/id_to_token.json
 ```
 
 注意：
@@ -376,4 +376,4 @@ scripts/05_deploy/compare_scores.sh
 | `wekws/examples/hi_xiaowen/s0/exp/ds_tcn_ctc` | `work/exp/hi_xiaowen/ds_tcn_ctc` |
 | `wekws/examples/hi_xiaowen/s0/data` | `work/data/hi_xiaowen` |
 | `wekws/examples/hi_xiaowen/s0/dict` | `work/dict/hi_xiaowen` |
-| `android/export/export_ctc_onnx.py` | `scripts/03_export/export_android_onnx.py`（旧路径保留兼容 wrapper） |
+| `deploy/android/export/export_ctc_onnx.py` | `scripts/03_export/export_android_onnx.py`（旧路径保留兼容 wrapper） |

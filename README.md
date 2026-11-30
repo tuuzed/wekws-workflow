@@ -12,7 +12,7 @@
 | 部署 checkpoint | `work/exp/hi_xiaowen/ds_tcn_ctc/avg_30.pt`（`$DEPLOY_CHECKPOINT`） |
 | 初始微调 base | `work/downloads/mobvoi_kws_transcription/23.pt`（`$BASE_CHECKPOINT`） |
 | 关键词与阈值 | `嗨小问=0.303`、`你好问问=0.039`，按关键词独立写入，无全局阈值 |
-| Android 模型 | `android/app/src/main/assets/kws.onnx`，直接加载，不转 `.ort` |
+| Android 模型 | `deploy/android/app/src/main/assets/kws.onnx`，直接加载，不转 `.ort` |
 | 输出语义 | posterior；Native 侧不再做第二次 softmax |
 | score | `ctc_prefix_beam_search` 的 `sqrt(∏ token_prob)`；调试字段不改变 score 或检测结果 |
 | 运行产物 | 全部在 `work/`；上游 `wekws/` 内不写入任何项目产物 |
@@ -31,7 +31,7 @@ wekws-workflow/
 ├── config/
 │   ├── hi_xiaowen/    训练与续训配置
 │   └── pretrained/    预置归档的下载地址与 sha256
-├── android/           Android 部署工程（com.haibingtech.kws）
+├── deploy/            端侧部署工程（android/linux/shared）
 ├── docs/              架构、评测、操作手册与实施计划
 ├── openspec/          项目契约与已归档变更
 ├── wekws/             只读 upstream submodule
@@ -111,8 +111,8 @@ WebUI 顶部可切换「PyTorch（整段检测）」与「Android ONNX（部署�
 ### 6. Android 部署验证
 
 ```bash
-bash scripts/05_deploy/build_android_host.sh
-bash scripts/05_deploy/compare_scores.sh android/tests/data/ch0.wav
+bash scripts/05_deploy/build_linux_cli.sh
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch0.wav
 ```
 
 `compare_scores.sh` 默认使用 `$DEPLOY_CHECKPOINT`，可由 `CHECKPOINT` 覆盖。当前环境没有 Android SDK，`scripts/05_deploy/build_apk.sh` 会明确失败，不会伪装成功。

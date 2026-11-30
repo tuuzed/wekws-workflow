@@ -9,7 +9,7 @@
 本手册按以下优先级取事实：
 
 1. **`scripts/` 源码与 `scripts/common/env.sh`**：命令、参数、默认值和路径的最终依据。
-2. **部署资产与评测报告**：`android/app/src/main/assets/`、`work/eval/avg_30_pt/` 和 `docs/evaluation/avg30_frr_far_report.md`。
+2. **部署资产与评测报告**：`deploy/android/app/src/main/assets/`、`work/eval/avg_30_pt/` 和 `docs/evaluation/avg30_frr_far_report.md`。
 3. **历史手册与上游 stage**：仅作追溯；上游 `run_ctc.sh` stage、`15.pt` 联调资产、历史阈值 `0.297 / 0.000`、历史 FAR/FRR `0.175212 / 3.31%` 都不是当前推荐配置。
 
 固定工作点：
@@ -20,7 +20,7 @@
 | 初始微调 base checkpoint | `work/downloads/mobvoi_kws_transcription/23.pt`（`$BASE_CHECKPOINT`） |
 | 部署阈值 | `嗨小问=0.303`、`你好问问=0.039` |
 | 阈值归属 | 每个关键词独立写入 `keywords[].trigger_threshold`；runtime config 不含全局 `ctc.trigger_threshold` |
-| Android 模型 | `android/app/src/main/assets/kws.onnx`，直接加载，不转 `.ort`（历史 ORT Mobile 方案已废弃） |
+| Android 模型 | `deploy/android/app/src/main/assets/kws.onnx`，直接加载，不转 `.ort`（历史 ORT Mobile 方案已废弃） |
 | 输出语义 | posterior，Native 侧不再做第二次 softmax |
 | score | `ctc_prefix_beam_search` 的 `sqrt(∏ token_prob)` |
 | 调试字段 | `token_probs` / `frame_topk` 仅用于调试，不改变 score、阈值、检测结果或 score 文件格式 |
@@ -40,9 +40,9 @@
 | 续训 | `scripts/02_train/resume_ctc.sh --checkpoint <file>` | `work/exp/hi_xiaowen/ds_tcn_ctc_resume/` |
 | 评估 | `scripts/04_eval/eval_ctc.sh` | `work/eval/avg_30_pt/`、`docs/evaluation/avg30_frr_far_report.md` |
 | 通用导出 | `scripts/03_export/export_onnx.sh`、`export_jit.sh` | `work/exports/hi_xiaowen/` |
-| Android 导出 | `scripts/03_export/export_android_onnx.py` | `android/app/src/main/assets/` |
+| Android 导出 | `scripts/03_export/export_android_onnx.py` | `deploy/android/app/src/main/assets/` |
 | 推理 | `scripts/04_eval/infer_cli.py`、`infer_webui.py` | score/detail 输出、WebUI 调试 |
-| 部署验证 | `scripts/05_deploy/build_android_host.sh`、`compare_scores.sh`、`build_apk.sh` | Native host、三方 score 对齐、APK |
+| 部署验证 | `scripts/05_deploy/build_linux_cli.sh`、`compare_scores.sh`、`build_apk.sh` | Linux CLI 构建、三方 score 对齐、APK |
 
 `scripts/common/env.sh` 关键变量：
 
@@ -273,7 +273,7 @@ RESULT_DIR="$WORK/eval/avg_30_extend79" bash scripts/04_eval/eval_ctc.sh \
 ```
 
 - `eval_ctc.sh` 会固定重写 `docs/evaluation/avg30_frr_far_report.md`，且报告里的 `0.303 / 0.039` 是旧工作点硬编码；新 checkpoint 必须重新按 `FAR ≤ 0.2/h` 选阈值，不能直接沿用。
-- 若要上线，导出 Android 时显式传 `--checkpoint "$NEW/avg_30.pt"` 和新阈值（导出脚本默认 checkpoint 固定为旧 `$DEPLOY_CHECKPOINT`）；先备份 `android/app/src/main/assets/`，再跑 ONNX/Native 对齐验证。
+- 若要上线，导出 Android 时显式传 `--checkpoint "$NEW/avg_30.pt"` 和新阈值（导出脚本默认 checkpoint 固定为旧 `$DEPLOY_CHECKPOINT`）；先备份 `deploy/android/app/src/main/assets/`，再跑 ONNX/Native 对齐验证。
 
 ---
 
@@ -375,10 +375,10 @@ $PYTHON_BIN scripts/03_export/export_android_onnx.py \
 固定输出：
 
 ```text
-android/app/src/main/assets/kws.onnx
-android/app/src/main/assets/config.json
-android/app/src/main/assets/keywords.txt
-android/app/src/main/assets/id_to_token.json
+deploy/android/app/src/main/assets/kws.onnx
+deploy/android/app/src/main/assets/config.json
+deploy/android/app/src/main/assets/keywords.txt
+deploy/android/app/src/main/assets/id_to_token.json
 ```
 
 要求与校验：
@@ -386,7 +386,7 @@ android/app/src/main/assets/id_to_token.json
 - checkpoint 默认固定 `$DEPLOY_CHECKPOINT`，显式 `--checkpoint` 才会覆盖。
 - `--keyword_thresholds` 必填；缺少任一关键词或传入未知关键词都会失败。
 - 关键词 token 映射：`嗨小问` 为 `[1302,1462,2494]`，`你好问问` 为 `[1027,1401,2494,2494]`。
-- 旧路径 `android/export/export_ctc_onnx.py` 仅保留兼容 wrapper，不作为推荐入口。
+- 旧路径 `deploy/android/export/export_ctc_onnx.py` 仅保留兼容 wrapper，不作为推荐入口。
 
 ### 5.3 Android Runtime 契约
 
@@ -414,7 +414,7 @@ CLI 与 WebUI 都复用 `scripts/04_eval/infer_core.py` 中的 `KwsEngine`，根
 ```bash
 source scripts/common/env.sh
 $PYTHON_BIN scripts/04_eval/infer_cli.py \
-  --wav android/tests/data/ch0.wav \
+  --wav deploy/linux/tests/data/ch0.wav \
   --checkpoint "$DEPLOY_CHECKPOINT" \
   --detail_file work/eval/cli/ch0.detail.jsonl \
   --dump_frame_topk \
@@ -474,8 +474,8 @@ WebUI 顶部后端选择器的两种后端：
 ```bash
 cd /workspace/wekws-workflow
 source scripts/common/env.sh
-bash scripts/05_deploy/build_android_host.sh
-bash scripts/05_deploy/compare_scores.sh android/tests/data/ch0.wav
+bash scripts/05_deploy/build_linux_cli.sh
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch0.wav
 ```
 
 `compare_scores.sh` 默认 `CHECKPOINT=$DEPLOY_CHECKPOINT`，依次输出：
@@ -490,8 +490,8 @@ bash scripts/05_deploy/compare_scores.sh android/tests/data/ch0.wav
 
 | 音频 | 关键词 | Native / ORT | infer_core | score_file（3 位） |
 | :--- | :--- | ---: | ---: | ---: |
-| `android/tests/data/ch0.wav` | 嗨小问 | `0.783478` | `0.783476` | `0.783` |
-| `android/tests/data/ch_nihao.wav` | 你好问问 | `0.224239` | `0.224240` | `0.224` |
+| `deploy/linux/tests/data/ch0.wav` | 嗨小问 | `0.783478` | `0.783476` | `0.783` |
+| `deploy/linux/tests/data/ch_nihao.wav` | 你好问问 | `0.224239` | `0.224240` | `0.224` |
 
 说明：
 

@@ -39,7 +39,7 @@
 
 离线 FRR/FAR 由 `score_ctc.py` 的整段 beam 生成 **不受运行时 cooldown/reset 影响**；触发控制只改变流式事件次数、上报时机和 `currentEvents()` 观察到的分数。因此本次重跑不修改部署阈值，也不需要为触发控制重新选点。
 
-下表用 `onnx_kws_core.py` 的 100 ms 分块流式会话复测；`ch0_twice.wav` 由 `android/tests/data/ch0.wav` 原样拼接两遍生成，两个唤醒间隔约 2 秒。配置均由 `android/app/src/main/assets/config.json` 派生：
+下表用 `onnx_kws_core.py` 的 100 ms 分块流式会话复测；`ch0_twice.wav` 由 `deploy/linux/tests/data/ch0.wav` 原样拼接两遍生成，两个唤醒间隔约 2 秒。配置均由 `deploy/android/app/src/main/assets/config.json` 派生：
 
 | WAV | 配置 | cooldown / reset | `triggered_events` 次数 | 去重签名（ms） | 最终 `currentEvents()` |
 |---|---|---|---:|---|---|
@@ -70,10 +70,10 @@ import soundfile as sf
 
 out = Path('work/eval/streaming_controls')
 out.mkdir(parents=True, exist_ok=True)
-pcm, sr = sf.read('android/tests/data/ch0.wav', dtype='int16', always_2d=True)
+pcm, sr = sf.read('deploy/linux/tests/data/ch0.wav', dtype='int16', always_2d=True)
 sf.write(out / 'ch0_twice.wav', np.concatenate([pcm, pcm], axis=0),
          sr, subtype='PCM_16')
-base = json.load(open('android/app/src/main/assets/config.json', encoding='utf-8'))
+base = json.load(open('deploy/android/app/src/main/assets/config.json', encoding='utf-8'))
 variants = {
     'deployed': {},
     'baseline': dict(cooldown_ms=0, reset_decoder_after_trigger=False,
@@ -91,10 +91,10 @@ for name, patch in variants.items():
 PY
 
 for cfg in deployed baseline cd3000 decoder_only; do
-  for wav in work/eval/streaming_controls/ch0_twice.wav android/tests/data/ch_nihao.wav; do
+  for wav in work/eval/streaming_controls/ch0_twice.wav deploy/linux/tests/data/ch_nihao.wav; do
     "$PYTHON_BIN" scripts/04_eval/onnx_kws_core.py \
       --config_json "work/eval/streaming_controls/config_$cfg.json" \
-      --onnx "$PWD/android/app/src/main/assets/kws.onnx" \
+      --onnx "$PWD/deploy/android/app/src/main/assets/kws.onnx" \
       --wav "$wav" --chunk_ms 100
   done
 done

@@ -5,7 +5,7 @@
 
 | WAV | Python ONNX（离线 beam） | Native posterior decoder | Native streaming engine | WebUI 流式会话（deployed） | baseline（关闭触发控制） |
 |---|---|---|---|---|---|
-| `ch0.wav` | `嗨小问` 0.783478 (69-129) | `嗨小问` 0.783478 (69-129) | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) |
+| `ch0.wav` | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) | `嗨小问` 0.783477 (69-129) |
 | `ch_nihao.wav` | `你好问问` 0.224239 (63-125) | `你好问问` 0.224239 (63-125) | `你好问问` 0.088598 (63-107) | `你好问问` 0.088597 (63-107) | `你好问问` 0.224240 (63-125) |
 
 ## 说明
@@ -20,11 +20,11 @@
 
 ```text
 onnx probs shape: (200, 2599)
-python score: {"keyword": "嗨小问", "score": 0.783478, "start_frame": 69, "end_frame": 129}
+python score: {"keyword": "嗨小问", "score": 0.783477, "start_frame": 69, "end_frame": 129}
 python streaming core (baseline): [{"keyword": "嗨小问", "score": 0.783477, "start_frame": 69, "end_frame": 129}]
 python streaming core (deployed): [{"keyword": "嗨小问", "score": 0.783477, "start_frame": 69, "end_frame": 129}]
 Native posterior decoder on ONNX posteriors:
-detected 嗨小问 0.783478 69 129
+detected 嗨小问 0.783477 69 129
 Native streaming engine (fbank -> ONNX -> CTC):
 chunk ch=0 嗨小问 score=0.783477 69-129
 chunk ch=0 嗨小问 score=0.783477 69-129
@@ -47,15 +47,15 @@ python streaming core (deployed): [{"keyword": "你好问问", "score": 0.088597
 Native posterior decoder on ONNX posteriors:
 detected 你好问问 0.224239 63 125
 Native streaming engine (fbank -> ONNX -> CTC):
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
-chunk ch=0 你好问问 score=0.0885978 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
+chunk ch=0 你好问问 score=0.0885979 63-107
 channel=0 detected=你好问问 score=0.088598 start_ms=630 end_ms=1070 token_probs=[你=0.953913@63,好=0.989329@85,问=0.120313@96,问=0.069133@107]
 ```

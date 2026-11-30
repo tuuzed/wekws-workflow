@@ -1,0 +1,8 @@
+.gradle/
+build/
+tests/out/
+third_party/onnxruntime/
+local.properties
+*.iml
+.idea/
+.DS_Store

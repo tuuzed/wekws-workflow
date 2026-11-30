@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Python ONNX streaming KWS core aligned with the Android Native engine.
 
-The deployment assets are loaded directly from android/app/src/main/assets:
+The deployment assets are loaded directly from deploy/android/app/src/main/assets:
 ``kws.onnx`` is never converted to ``.ort`` and its posterior output is used
 as-is (no second softmax).  One ORT session is shared by all streams; every
 stream owns an independent frontend, cache, incremental CTC beam, event state
@@ -25,7 +25,7 @@ import torchaudio.compliance.kaldi as kaldi
 
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = SCRIPTS_ROOT.parent
-ASSETS_ROOT = WORKSPACE_ROOT / "android" / "app" / "src" / "main" / "assets"
+ASSETS_ROOT = WORKSPACE_ROOT / "deploy" / "android" / "app" / "src" / "main" / "assets"
 DEFAULT_ONNX = ASSETS_ROOT / "kws.onnx"
 DEFAULT_CONFIG_JSON = ASSETS_ROOT / "config.json"
 

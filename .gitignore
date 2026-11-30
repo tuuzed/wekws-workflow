@@ -5,18 +5,20 @@ work/
 __pycache__/
 *.py[cod]
 
-# Android 构建产物
-android/.gradle/
-android/app/build/
-android/build_host/
-android/local.properties
-android/third_party/onnxruntime/
+# 端侧部署构建产物
+deploy/android/.gradle/
+deploy/android/app/build/
+deploy/android/app/.cxx/
+deploy/android/local.properties
+deploy/android/third_party/onnxruntime/
+deploy/linux/build/
+deploy/linux/tests/out/
 
 # 推理输出
 infer_cli/
 *.onnx
 # Android 部署模型必须随工程提交
-!android/app/src/main/assets/kws.onnx
+!deploy/android/app/src/main/assets/kws.onnx
 
 # 迁移回滚备份（Phase 5 最终验收后删除）
 wekws.old/

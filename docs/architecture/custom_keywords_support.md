@@ -124,7 +124,7 @@ keyword: [1027, 1401, 2494, 2494]
 scripts/03_export/export_android_onnx.py
 ```
 
-（`android/export/export_ctc_onnx.py` 仅保留兼容 wrapper。）
+（`deploy/android/export/export_ctc_onnx.py` 仅保留兼容 wrapper。）
 
 支持：
 
@@ -140,8 +140,8 @@ cd /workspace/wekws-workflow
 它会：
 
 - 用同一套 `CharTokenizer` 把关键词转成 token id；
-- 更新 `app/src/main/assets/config.json`；
-- 更新 `app/src/main/assets/keywords.txt`；
+- 更新 `deploy/android/app/src/main/assets/config.json`；
+- 更新 `deploy/android/app/src/main/assets/keywords.txt`；
 - 同时重新导出 `kws.onnx`。
 
 ---

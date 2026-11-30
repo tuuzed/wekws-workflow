@@ -5,8 +5,8 @@
 
 ## 1. 固定契约
 
-- 模型：`android/app/src/main/assets/kws.onnx`，**直接加载 `.onnx`，不转 `.ort`**。
-- 配置：`android/app/src/main/assets/config.json`；阈值来自每个 `keywords[].trigger_threshold`，不读取也不允许全局 `ctc.trigger_threshold`。
+- 模型：`deploy/android/app/src/main/assets/kws.onnx`，**直接加载 `.onnx`，不转 `.ort`**。
+- 配置：`deploy/android/app/src/main/assets/config.json`；阈值来自每个 `keywords[].trigger_threshold`，不读取也不允许全局 `ctc.trigger_threshold`。
 - 输入输出：`input=[N,T,40]`、`cache=[N,256,105]` -> `output=[N,T,2599]` posterior、`r_cache=[N,256,105]`。
 - ONNX 输出已经是 posterior，进入 CTC 搜索前**不做第二次 softmax**。
 - score 口径：`sqrt(∏ token_prob)`，beam 3 / path 20 / `prob>0.05` / `abs_tol=1e-6`；`token_probs` / `frame_topk` 只用于调试。
@@ -34,7 +34,7 @@ source scripts/common/env.sh
 ```bash
 source scripts/common/env.sh
 "$PYTHON_BIN" scripts/04_eval/onnx_kws_core.py \
-  --wav android/tests/data/ch0.wav \
+  --wav deploy/linux/tests/data/ch0.wav \
   --chunk_ms 100 \
   --summary_json work/eval/cli/ch0.stream.json
 ```
@@ -59,7 +59,7 @@ source scripts/common/env.sh
 ```bash
 source scripts/common/env.sh
 "$PYTHON_BIN" scripts/04_eval/onnx_kws_core.py \
-  --baseline --wav android/tests/data/ch_nihao.wav --chunk_ms 100
+  --baseline --wav deploy/linux/tests/data/ch_nihao.wav --chunk_ms 100
 ```
 
 完整对齐入口见 `docs/manuals/script_workflow_guide.md` 的部署验证章节。
@@ -70,12 +70,12 @@ source scripts/common/env.sh
 source scripts/common/env.sh
 "$PYTHON_BIN" scripts/04_eval/onnx_kws_core.py \
   --baseline \
-  --wav android/tests/data/ch0.wav \
+  --wav deploy/linux/tests/data/ch0.wav \
   --chunk_ms 100 \
   --probs_out work/eval/cli/ch0.stream.probs.npy
 ```
 
-该 `.npy` 可与 `android/tests/onnx_reference.py` 生成的 `probs.npy` 直接比较；当前两者最大差约 `1.7e-6`（来自 PCM 量化与浮点路径），不改变阈值判定。
+该 `.npy` 可与 `deploy/linux/tools/onnx_reference.py` 生成的 `probs.npy` 直接比较；当前两者最大差约 `1.7e-6`（来自 PCM 量化与浮点路径），不改变阈值判定。
 
 ## 6. 状态隔离与触发控制
 

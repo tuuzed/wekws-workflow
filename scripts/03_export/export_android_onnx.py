@@ -22,7 +22,7 @@ SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = SCRIPTS_ROOT.parent
 WEKWS_ROOT = WORKSPACE_ROOT / "wekws"
 WORK_ROOT = WORKSPACE_ROOT / "work"
-ANDROID_ROOT = WORKSPACE_ROOT / "android"
+ANDROID_ROOT = WORKSPACE_ROOT / "deploy" / "android"
 sys.path.insert(0, str(WEKWS_ROOT))
 
 from wenet.text.char_tokenizer import CharTokenizer  # noqa: E402

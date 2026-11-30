@@ -22,8 +22,8 @@ bash scripts/02_train/train_ctc.sh --checkpoint "$BASE_CHECKPOINT"
 bash scripts/02_train/resume_ctc.sh --checkpoint "$WORK/exp/hi_xiaowen/ds_tcn_ctc/avg_30.pt"
 bash scripts/04_eval/eval_ctc.sh
 $PYTHON_BIN scripts/03_export/export_android_onnx.py --keyword_thresholds '嗨小问=0.303,你好问问=0.039'
-bash scripts/05_deploy/build_android_host.sh
-bash scripts/05_deploy/compare_scores.sh android/tests/data/ch0.wav
+bash scripts/05_deploy/build_linux_cli.sh
+bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch0.wav
 ```
 
 ## 架构与设计
