@@ -34,7 +34,7 @@ set(KWS_SHARED_SOURCES
     ${SHARED_ROOT}/src/kws/engine/kws_engine.cc)
 
 add_library(kws SHARED
-    jni/jni_bridge.cc
+    jni_bridge.cc
     ${KWS_SHARED_SOURCES})
 
 target_include_directories(kws PRIVATE
