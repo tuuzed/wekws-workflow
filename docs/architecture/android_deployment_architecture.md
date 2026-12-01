@@ -413,7 +413,7 @@ LD_LIBRARY_PATH=build ./build/kws-detect-cli \
   --debug-json /tmp/android_debug.json
 ```
 
-其中 `/tmp/kws_config_debug.json` 是把 `config.json` 的 `debug.dump_frame_topk` 改为 `true` 的副本。Java 侧通过 `engine.frameDebug(channel, 200)` 读取，`MainActivity` 的 `Debug` 按钮会打印当前 channel 最多 200 帧。按钮输出追加到日志区（先 `frame debug channel=<id> frames=<n>`，再逐帧 `frame=<帧号> ms=<时间> raw=[...] kept=[...]`），只读取 buffer、不改变推理；`resetChannel()` 会清空该 channel 的 `frame_debug`，所以重置后或未开启 `dump_frame_topk` 时点击按钮显示 `frames=0`。
+其中 `/tmp/kws_config_debug.json` 是把 `config.json` 的 `debug.dump_frame_topk` 改为 `true` 的副本。Java 侧通过 `engine.frameDebug(channel, 200)` 读取，`MainActivity` 的 `Debug` 按钮会打印 Debug spinner 选中 channel 最多 200 帧。按钮输出追加到日志区（先 `frame debug channel=<id> frames=<n>`，再逐帧 `frame=<帧号> ms=<时间> raw=[...] kept=[...]`），只读取 buffer、不改变推理；`resetChannel()` 会清空该 channel 的 `frame_debug`，所以重置后或未开启 `dump_frame_topk` 时点击按钮显示 `frames=0`。
 
 ---
 
@@ -493,15 +493,15 @@ UI 线程:       读取/展示 currentEvents()
 
 `MainActivity`（包名 `com.haibingtech.kws`）中已有：
 
-- `kws-record` 采集线程，当前 demo **只创建一个 `AudioRecord`**，采集 spinner 选中的一路；
+- `kws-record` 采集线程，创建一个 16 kHz/16-bit 立体声 `AudioRecord`（`CHANNEL_IN_STEREO`，`AudioSource.MIC`），每个约 100 ms 的读取块把交错 PCM 解复用为 L/R，并同时调用 `feed(0, L)` 与 `feed(1, R)`；立体声不可用时明确记录原因并回退单声道 CH0；
 - `kws-decode` 单 decode 线程：`decodeOnce()` 后每 100 ms 调用一次 `currentEvents()`，事件泵只刷新 `Events:` 面板，不逐帧追加日志；
 - `Events:` 面板按多行块展示 Native 完整字段：`channel`、`keyword`、`score`、`start_ms`、`end_ms`，并逐行列出 `token_probs` 的 `token`、`token_id`、`frame`、`prob`；事件区有独立滚动容器和卡片式背景；
 - 停止录音时先对所有 channel 调用 `finish()`，再 final drain 并把同一行的状态从 `live` 标记为 `final`，最后才 `resetChannel()`；
 - live/final 按 `channel/keyword/startMs/endMs` 作为签名维护一张表：同一签名刷新完整字段，不新增行；同一 channel 的多个关键词各自占一行，UI 不仲裁；
 - UI 更新统一通过 `uiHandler.post()` 回到主线程；
-- `Debug` 按钮读取当前选中 channel 的逐帧 top-k 并打到日志区。
+- `Debug` 按钮读取 Debug spinner 选中 channel 的逐帧 top-k 并打到日志区。
 
-本 demo 只增加 UI 事件泵并展示 Native 已有的 `currentEvents()`；不新增 `AudioRecord`、不扩展真实多路采集。真实多路采集时，业务层需要为每路独立 PCM 调用 `feed(channel, ...)`，Native 的单 ORT Session / 单 decode 线程 / 每 channel 独立 mutex、frontend、cache、decoder、offset 模型保持不变。
+本 demo 现在用单个立体声 `AudioRecord` 实现真实的 CH0/CH1 同时采集与检测；两路仍共享 Native 的单 ORT Session / 单 decode 线程，但各自拥有独立 mutex、frontend、cache、decoder、offset。两路来自同一麦克风阵列，部分设备可能把单麦复制到双声道；需要独立声源时由业务层为每路 PCM 调用 `feed(channel, ...)` 或接入外部多通道设备。
 
 ---
 
@@ -706,8 +706,8 @@ stereo.wav    channel 0 命中，channel 1 无事件
 
 1. assets 中的 `kws.onnx` 已由 `avg_30.pt` 导出，PyTorch / ONNX posterior 最大差约 `6.44e-6`。
 2. FRR / FAR 评测已完成，按 `FAR ≤ 0.2/h` 选定独立工作点 `嗨小问=0.303`、`你好问问=0.039`，见 `docs/evaluation/avg30_frr_far_evaluation.md`；训练进程仍在继续，后续新 checkpoint 不自动覆盖部署模型。
-3. 当前环境没有 Android SDK，未执行完整 Gradle APK 构建。
-4. `MainActivity` demo 只采集一路麦克风；多路能力已实现在 Native/Java API，但真实多路采集需要业务侧接入。
+3. 本机已配置 Android SDK，`assembleDebug` 可构建 APK；其他环境仍以 `scripts/05_deploy/build_apk.sh` 的 SDK 检查为准。
+4. `MainActivity` demo 用立体声 `AudioRecord` 同时采集 CH0/CH1；两路来自同一麦克风阵列，部分单麦设备可能复制同一信号，真正独立的多源输入仍需业务侧接入（或外部多通道设备）。
 5. `currentEvents()` 是每 channel / 每关键词“最近一次当前 beam 命中”语义，不是“越阈值立即触发”的事件队列；同一 channel 可返回多个关键词事件。
 6. `Finish()` 标记输入结束，当前没有额外尾部静音补帧逻辑。
 

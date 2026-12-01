@@ -35,20 +35,24 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Minimal microphone demo for the multi-channel native engine.
+ * Microphone demo for the multi-channel native engine.
  *
- * <p>The UI feeds the selected channel only, so switching the spinner shows
- * that each channel owns independent frontend/cache/decoder state. Real
- * callers can feed several independent PCM streams by calling
- * {@link KwsEngine#feed(int, short[], int, int)} for each channel.</p>
+ * <p>Capture uses one 16 kHz stereo AudioRecord: left feeds engine CH0 and
+ * right feeds CH1 in the same read, so both channels are detected
+ * simultaneously. If stereo capture is unavailable the demo falls back to
+ * mono CH0 and says so explicitly. The spinner only selects which channel the
+ * Debug button dumps.</p>
  */
 public class MainActivity extends Activity {
     private static final int REQUEST_RECORD_AUDIO = 1;
     private static final int SAMPLE_RATE = 16000;
-    private static final int CHUNK_SAMPLES = 1600; // 100 ms
+    private static final int CHUNK_SAMPLES = 1600; // 100 ms per channel
     private static final long EVENT_DRAIN_INTERVAL_MS = 100;
     private static final float[] GAIN_OPTIONS = {1.0f, 2.0f, 4.0f, 8.0f, 12.0f, 16.0f};
     private static final int DEFAULT_GAIN_INDEX = 2; // 4x
+    private static final int CAPTURE_MONO = 1;
+    private static final int CAPTURE_STEREO = 2;
+    private static final String EXTRA_FORCE_MONO = "force_mono";
 
     private static final class LiveEvent {
         DetectionEvent event;
@@ -57,6 +61,18 @@ public class MainActivity extends Activity {
         LiveEvent(DetectionEvent event, boolean finalEvent) {
             this.event = event;
             this.finalEvent = finalEvent;
+        }
+    }
+
+    private static final class Capture {
+        final AudioRecord recorder;
+        final int channels;
+        final String description;
+
+        Capture(AudioRecord recorder, int channels, String description) {
+            this.recorder = recorder;
+            this.channels = channels;
+            this.description = description;
         }
     }
 
@@ -77,12 +93,15 @@ public class MainActivity extends Activity {
     private Thread decodeThread;
     private FileOutputStream audioOutput;
     private File currentAudioFile;
-    private long recordedSamples;
+    private long recordedFrames;
+    private int currentAudioChannels = CAPTURE_MONO;
+    private volatile boolean saveAudioRequested;
+    private boolean forceMono;
     private volatile float softwareGain = GAIN_OPTIONS[DEFAULT_GAIN_INDEX];
     private TextView statusView;
     private TextView eventView;
     private TextView logView;
-    private Spinner channelSpinner;
+    private Spinner debugChannelSpinner;
     private Spinner gainSpinner;
     private CheckBox saveAudioCheck;
     private Button startButton;
@@ -99,7 +118,7 @@ public class MainActivity extends Activity {
         statusView = findViewById(R.id.statusView);
         eventView = findViewById(R.id.eventView);
         logView = findViewById(R.id.logView);
-        channelSpinner = findViewById(R.id.channelSpinner);
+        debugChannelSpinner = findViewById(R.id.channelSpinner);
         gainSpinner = findViewById(R.id.gainSpinner);
         saveAudioCheck = findViewById(R.id.saveAudioCheck);
         startButton = findViewById(R.id.startButton);
@@ -109,6 +128,7 @@ public class MainActivity extends Activity {
         clearLogsButton = findViewById(R.id.clearLogsButton);
         stopButton.setEnabled(false);
         saveAudioCheck.setChecked(true);
+        forceMono = getIntent().getBooleanExtra(EXTRA_FORCE_MONO, false);
         setupGainSpinner();
 
         try {
@@ -116,12 +136,12 @@ public class MainActivity extends Activity {
             engine = new KwsEngine(this, "kws.onnx", "config.json", 0);
             List<String> channelNames = new ArrayList<>();
             for (int c = 0; c < engine.channels(); ++c) {
-                channelNames.add("CH " + c);
+                channelNames.add("DBG CH " + c);
             }
             ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                     R.layout.spinner_item, channelNames);
             adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
-            channelSpinner.setAdapter(adapter);
+            debugChannelSpinner.setAdapter(adapter);
             setStatus("Ready, " + engine.channels() + " channel(s)");
         } catch (Exception e) {
             setStatus("Engine init failed: " + e.getMessage());
@@ -198,21 +218,12 @@ public class MainActivity extends Activity {
             engine.resetChannel(c);
         }
 
-        final int channel = channelSpinner.getSelectedItemPosition();
+        saveAudioRequested = saveAudioCheck.isChecked();
         appendLog("software gain: " + formatGain(softwareGain) + "x");
-        if (saveAudioCheck.isChecked()) {
-            try {
-                openAudioFile(channel);
-                appendLog("audio file: " + currentAudioFile.getAbsolutePath());
-            } catch (IOException e) {
-                appendLog("audio file error: " + e.getMessage());
-                closeAudioFile(true);
-            }
-        }
         recordThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                recordLoop(channel);
+                recordLoop();
             }
         }, "kws-record");
         decodeThread = new Thread(new Runnable() {
@@ -226,7 +237,7 @@ public class MainActivity extends Activity {
 
         startButton.setEnabled(false);
         stopButton.setEnabled(true);
-        setStatus("Listening on channel " + channel);
+        setStatus("Starting capture...");
     }
 
     private void stopRecording() {
@@ -262,7 +273,8 @@ public class MainActivity extends Activity {
         if (savedAudio != null) {
             setStatus("Stopped, audio saved: " + savedAudio.getName());
             appendLog("audio saved: " + savedAudio.getAbsolutePath()
-                    + " (" + recordedSamples + " samples)");
+                    + " (" + recordedFrames + " frames x "
+                    + currentAudioChannels + " ch)");
         } else {
             setStatus("Stopped");
         }
@@ -283,43 +295,61 @@ public class MainActivity extends Activity {
     }
 
     @SuppressLint("MissingPermission")
-    private void recordLoop(int channel) {
+    private void recordLoop() {
+        AudioRecord activeRecorder = null;
         try {
-            int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuffer <= 0) {
-                throw new IllegalStateException("AudioRecord.getMinBufferSize failed");
+            Capture capture = openCapture();
+            activeRecorder = capture.recorder;
+            recorder = activeRecorder;
+            appendLog("capture: " + capture.description);
+            setStatus(capture.channels == CAPTURE_STEREO
+                    ? "Listening: stereo CH0=L CH1=R"
+                    : "Listening: mono CH0 (fallback)");
+
+            if (saveAudioRequested) {
+                try {
+                    openAudioFile(capture.channels);
+                    appendLog("audio file: " + currentAudioFile.getAbsolutePath());
+                } catch (IOException e) {
+                    appendLog("audio file error: " + e.getMessage());
+                    closeAudioFile(true);
+                }
             }
-            int bufferSize = Math.max(minBuffer, CHUNK_SAMPLES * 2 * 2);
-            // MIC keeps raw capture behavior; VOICE_RECOGNITION can over-suppress
-            // playback/loudspeaker audio on some devices.
-            recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, bufferSize);
-            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                throw new IllegalStateException("AudioRecord init failed");
-            }
-            recorder.startRecording();
-            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                throw new IllegalStateException("AudioRecord failed to start recording");
-            }
-            short[] pcm = new short[CHUNK_SAMPLES];
-            short[] gainPcm = new short[CHUNK_SAMPLES];
+
+            short[] pcm = new short[CHUNK_SAMPLES * capture.channels];
+            short[] gained = new short[pcm.length];
+            short[] left = new short[CHUNK_SAMPLES];
+            short[] right = new short[CHUNK_SAMPLES];
             long levelLogFrames = 0;
             while (running.get()) {
-                int n = recorder.read(pcm, 0, pcm.length);
+                int n = activeRecorder.read(pcm, 0, pcm.length);
                 if (n > 0) {
+                    int frames = n / capture.channels;
+                    if (frames == 0) {
+                        continue;
+                    }
+                    int samples = frames * capture.channels;
                     float gain = softwareGain;
-                    applySoftwareGain(pcm, gainPcm, n, gain);
-                    writeAudio(gainPcm, n);
+                    applySoftwareGain(pcm, gained, samples, gain);
+                    writeAudio(gained, samples, capture.channels);
+                    if (capture.channels == CAPTURE_STEREO) {
+                        PcmUtils.deinterleaveStereo(gained, samples, left, right);
+                        engine.feed(0, left, 0, frames);
+                        engine.feed(1, right, 0, frames);
+                    } else {
+                        engine.feed(0, gained, 0, frames);
+                    }
                     if (levelLogFrames % 10 == 0) {
-                        appendLog("audio level gain=" + formatGain(gain)
-                                + "x raw=" + formatLevel(pcm, n)
-                                + " gained=" + formatLevel(gainPcm, n));
+                        if (capture.channels == CAPTURE_STEREO) {
+                            appendLog("audio level gain=" + formatGain(gain)
+                                    + "x L[" + formatLevel(left, frames) + "]"
+                                    + " R[" + formatLevel(right, frames) + "]");
+                        } else {
+                            appendLog("audio level gain=" + formatGain(gain)
+                                    + "x " + formatLevel(gained, frames));
+                        }
                     }
                     ++levelLogFrames;
-                    engine.feed(channel, gainPcm, 0, n);
                 } else if (n < 0) {
                     appendLog("record read error: " + n);
                     break;
@@ -328,19 +358,113 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             appendLog("record error: " + e.getMessage());
         } finally {
-            AudioRecord current = recorder;
+            AudioRecord current = activeRecorder;
             recorder = null;
-            if (current != null) {
-                try {
-                    if (current.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                        current.stop();
-                    }
-                } catch (IllegalStateException ignored) {
-                    // Recording may not have started yet or may already be stopped.
+            releaseRecorder(current);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private Capture openCapture() {
+        String fallbackReason;
+        if (engine.channels() < CAPTURE_STEREO) {
+            fallbackReason = "engine has " + engine.channels() + " channel(s)";
+        } else if (forceMono) {
+            fallbackReason = "force_mono debug extra";
+        } else {
+            try {
+                Capture stereo = tryOpenStereoCapture();
+                if (engine.channels() > CAPTURE_STEREO) {
+                    appendLog("engine has " + engine.channels()
+                            + " channels; feeding only CH0/CH1");
                 }
-                current.release();
+                return stereo;
+            } catch (RuntimeException e) {
+                fallbackReason = e.getMessage();
             }
         }
+        appendLog("capture: stereo unavailable (" + fallbackReason
+                + "), fallback mono CH0");
+        return openMonoCapture();
+    }
+
+    @SuppressLint("MissingPermission")
+    private Capture tryOpenStereoCapture() {
+        int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        if (minBuffer <= 0) {
+            throw new IllegalStateException("stereo getMinBufferSize=" + minBuffer);
+        }
+        AudioRecord stereo = null;
+        try {
+            int bufferSize = Math.max(minBuffer, CHUNK_SAMPLES * CAPTURE_STEREO * 2);
+            // MIC keeps raw capture behavior; VOICE_RECOGNITION can over-suppress
+            // playback/loudspeaker audio on some devices.
+            stereo = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+            if (stereo.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("stereo AudioRecord init failed");
+            }
+            stereo.startRecording();
+            if (stereo.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("stereo AudioRecord failed to start");
+            }
+            return new Capture(stereo, CAPTURE_STEREO,
+                    "stereo 16 kHz PCM16, L->CH0, R->CH1");
+        } catch (RuntimeException e) {
+            releaseRecorder(stereo);
+            if (e instanceof IllegalStateException) {
+                throw e;
+            }
+            throw new IllegalStateException("stereo init failed: " + e.getMessage(), e);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private Capture openMonoCapture() {
+        int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        if (minBuffer <= 0) {
+            throw new IllegalStateException("AudioRecord.getMinBufferSize failed (mono)");
+        }
+        AudioRecord mono = null;
+        try {
+            int bufferSize = Math.max(minBuffer, CHUNK_SAMPLES * 2 * 2);
+            mono = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+            if (mono.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("AudioRecord init failed (mono)");
+            }
+            mono.startRecording();
+            if (mono.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("AudioRecord failed to start (mono)");
+            }
+            return new Capture(mono, CAPTURE_MONO, "mono 16 kHz PCM16, CH0");
+        } catch (RuntimeException e) {
+            releaseRecorder(mono);
+            if (e instanceof IllegalStateException) {
+                throw e;
+            }
+            throw new IllegalStateException("mono init failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static void releaseRecorder(AudioRecord current) {
+        if (current == null) {
+            return;
+        }
+        try {
+            if (current.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                current.stop();
+            }
+        } catch (IllegalStateException ignored) {
+            // Recording may not have started yet or may already be stopped.
+        }
+        current.release();
     }
 
     private void decodeLoop() {
@@ -447,7 +571,7 @@ public class MainActivity extends Activity {
         if (engine == null) {
             return;
         }
-        int channel = Math.max(0, channelSpinner.getSelectedItemPosition());
+        int channel = Math.max(0, debugChannelSpinner.getSelectedItemPosition());
         try {
             List<FrameDebug> frames = engine.frameDebug(channel, 200);
             appendLog("frame debug channel=" + channel
@@ -460,33 +584,35 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openAudioFile(int channel) throws IOException {
+    private void openAudioFile(int channels) throws IOException {
         File dir = new File(getExternalFilesDir(null), "recordings");
         if (!dir.exists() && !dir.mkdirs()) {
             throw new IOException("cannot create recordings dir: " + dir);
         }
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
                 .format(new Date());
-        currentAudioFile = new File(dir, "kws_ch" + channel + "_" + stamp + ".wav");
+        String mode = channels == CAPTURE_STEREO ? "stereo" : "mono";
+        currentAudioFile = new File(dir, "kws_" + mode + "_" + stamp + ".wav");
         audioOutput = new FileOutputStream(currentAudioFile);
         audioOutput.write(new byte[44]); // PCM WAV header placeholder
-        recordedSamples = 0;
+        currentAudioChannels = channels;
+        recordedFrames = 0;
     }
 
-    private void writeAudio(short[] pcm, int length) {
+    private void writeAudio(short[] pcm, int sampleCount, int channels) {
         FileOutputStream output = audioOutput;
-        if (output == null || length <= 0) {
+        if (output == null || sampleCount <= 0 || channels <= 0) {
             return;
         }
-        byte[] bytes = new byte[length * 2];
-        for (int i = 0; i < length; ++i) {
+        byte[] bytes = new byte[sampleCount * 2];
+        for (int i = 0; i < sampleCount; ++i) {
             short sample = pcm[i];
             bytes[i * 2] = (byte) (sample & 0xff);
             bytes[i * 2 + 1] = (byte) ((sample >> 8) & 0xff);
         }
         try {
             output.write(bytes);
-            recordedSamples += length;
+            recordedFrames += sampleCount / channels;
         } catch (IOException e) {
             appendLog("audio write error: " + e.getMessage());
             closeAudioFile(true);
@@ -496,6 +622,7 @@ public class MainActivity extends Activity {
     private File closeAudioFile(boolean discard) {
         FileOutputStream output = audioOutput;
         File file = currentAudioFile;
+        int channels = currentAudioChannels;
         audioOutput = null;
         currentAudioFile = null;
         if (output == null) {
@@ -504,8 +631,8 @@ public class MainActivity extends Activity {
         try {
             output.flush();
             output.close();
-            if (!discard && file != null && recordedSamples > 0) {
-                writeWavHeader(file, recordedSamples, SAMPLE_RATE, (short) 1, (short) 16);
+            if (!discard && file != null && recordedFrames > 0) {
+                writeWavHeader(file, recordedFrames, SAMPLE_RATE, channels);
                 return file;
             }
         } catch (IOException e) {
@@ -514,45 +641,16 @@ public class MainActivity extends Activity {
         if (file != null && file.exists() && !file.delete()) {
             appendLog("audio delete failed: " + file.getAbsolutePath());
         }
-        recordedSamples = 0;
+        recordedFrames = 0;
         return null;
     }
 
-    private static void writeWavHeader(File file, long totalSamples, int sampleRate,
-                                       short channels, short bitsPerSample)
-            throws IOException {
-        int byteRate = sampleRate * channels * bitsPerSample / 8;
-        short blockAlign = (short) (channels * bitsPerSample / 8);
-        long dataSize = totalSamples * blockAlign;
-        long riffSize = 36 + dataSize;
+    private static void writeWavHeader(File file, long frames, int sampleRate,
+                                       int channels) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             raf.seek(0);
-            raf.writeBytes("RIFF");
-            writeLeInt(raf, (int) riffSize);
-            raf.writeBytes("WAVE");
-            raf.writeBytes("fmt ");
-            writeLeInt(raf, 16);
-            writeLeShort(raf, (short) 1); // PCM
-            writeLeShort(raf, channels);
-            writeLeInt(raf, sampleRate);
-            writeLeInt(raf, byteRate);
-            writeLeShort(raf, blockAlign);
-            writeLeShort(raf, bitsPerSample);
-            raf.writeBytes("data");
-            writeLeInt(raf, (int) dataSize);
+            raf.write(PcmUtils.pcm16WavHeader(sampleRate, channels, frames));
         }
-    }
-
-    private static void writeLeInt(RandomAccessFile raf, int value) throws IOException {
-        raf.write(value & 0xff);
-        raf.write((value >> 8) & 0xff);
-        raf.write((value >> 16) & 0xff);
-        raf.write((value >> 24) & 0xff);
-    }
-
-    private static void writeLeShort(RandomAccessFile raf, short value) throws IOException {
-        raf.write(value & 0xff);
-        raf.write((value >> 8) & 0xff);
     }
 
     private void setupGainSpinner() {

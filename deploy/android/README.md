@@ -129,7 +129,7 @@ Python `infer_core.py` 为 `0.783476 / 0.224240`，ONNX 参考与 Native decoder
 
 ## 4. Android Gradle 构建
 
-需要本机配置 Android SDK（当前工作区未安装 Android SDK，因此这里只验证了 Native host 构建和 Python 对齐）：
+需要本机配置 Android SDK（本机已用 `bash scripts/05_deploy/build_apk.sh` 验证 `assembleDebug` 构建成功）：
 
 ```bash
 bash scripts/05_deploy/build_apk.sh
@@ -172,6 +172,17 @@ engine.close();
 ```
 
 注意：当前 `currentEvents()` 返回每个 channel、每个关键词最近一次在当前 beam 中观察到的命中，同一 channel 可能有多个事件；每个关键词保存最近一次命中而不是历史最高分，早期高分路径被 beam 剪掉后不会覆盖最终结果。示例 UI 在 `Finish()` 后输出最终精确分数。如果需要“越阈值立即触发”的实时事件队列，需要单独定义触发时的 score 口径；实时分数可能与离线最终分数不同。
+
+## 示例 UI 采集方式
+
+`MainActivity` 用一个 16 kHz/16-bit 立体声 `AudioRecord` 同时采集两路：
+
+- L -> engine CH0，R -> engine CH1，每个约 100 ms 的 PCM 块同时 `feed` 两路；
+- 立体声不可用（最小缓冲、初始化/启动失败、engine 少于 2 路，或调试 intent extra `force_mono=true`）时，明确提示并回退单声道 CH0；
+- 保存 WAV 时，立体声模式写 2 声道交错 WAV，回退模式写 1 声道；
+- 顶部 channel spinner 只用于选择 `Debug` 按钮读取哪一路，不再决定采集目标。
+
+立体声两路来自同一麦克风阵列；部分设备可能把单麦复制到双声道。需要完全独立的多源输入时，由业务层为每路独立 PCM 调用 `engine.feed(channel, ...)`，或接入外部多通道设备。
 
 ## 阈值说明
 
@@ -259,7 +270,7 @@ for (FrameDebug frame : engine.frameDebug(channel, 200)) {
 }
 ```
 
-示例 UI 中增加了 `Debug` 按钮，会把当前选中 channel 的最多 200 帧 debug 信息打到日志区：先输出 `frame debug channel=<id> frames=<n>`，随后每帧一行 `frame=<帧号> ms=<时间> raw=[...] kept=[...]`。
+示例 UI 中增加了 `Debug` 按钮，会把 Debug spinner 选中 channel 的最多 200 帧 debug 信息打到日志区：先输出 `frame debug channel=<id> frames=<n>`，随后每帧一行 `frame=<帧号> ms=<时间> raw=[...] kept=[...]`。
 
 按钮只读取已有的 `frame_debug` buffer，与录音状态无关（Engine 初始化失败时才禁用），输出是追加到日志区而非清空日志；它不改变 score、阈值或检测结果。`resetChannel()` 会清空该 channel 的 `frame_debug`，因此重置后（或 `dump_frame_topk=false` 时）点击按钮会得到 `frames=0`。
 

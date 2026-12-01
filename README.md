@@ -115,7 +115,7 @@ bash scripts/05_deploy/build_linux_cli.sh
 bash scripts/05_deploy/compare_scores.sh deploy/linux/tests/data/ch0.wav
 ```
 
-`compare_scores.sh` 默认使用 `$DEPLOY_CHECKPOINT`，可由 `CHECKPOINT` 覆盖。当前环境没有 Android SDK，`scripts/05_deploy/build_apk.sh` 会明确失败，不会伪装成功。
+`compare_scores.sh` 默认使用 `$DEPLOY_CHECKPOINT`，可由 `CHECKPOINT` 覆盖。`scripts/05_deploy/build_apk.sh` 需要可用的 Android SDK；缺失时会明确失败，不会伪装成功。
 
 ## 约束提醒
 
